@@ -1,0 +1,33 @@
+name: Package the ShiJi trial APK
+
+on:
+  push:
+    branches: [apk-download]
+    paths: [.github/workflows/apk-download.yml]
+
+permissions:
+  actions: read
+
+jobs:
+  package-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Extract and verify the APK from the tested build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15560123598/zip" > build.zip
+          printf '%s  %s\n' '6665dc794381ac29af07effd8b05d17662e64e83c0406c4b1c34787ba3f925b2' build.zip | sha256sum --check
+          unzip -p build.zip app-debug.apk > ShiJi-fixed.apk
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          "$apksigner" verify ShiJi-fixed.apk
+          sha256sum ShiJi-fixed.apk
+
+      - name: Upload the standalone APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: ShiJi-fixed.apk
+          archive: false
+          if-no-files-found: error
