@@ -181,6 +181,7 @@ fun CameraScreen(
                     onUpdateItem = viewModel::updateItem,
                     onRemoveItem = viewModel::removeItem,
                     onAddToLibrary = { viewModel.addToLibrary(it) },
+                    onSetSolidWeightGrams = viewModel::setSolidWeightGrams,
                     libraryStatus = viewModel.libraryAdded.collectAsStateWithLifecycle().value,
                     onRetake = { viewModel.retake(); step = CameraStep.PREVIEW },
                     onSave = { viewModel.save(context) }
@@ -381,6 +382,7 @@ private fun ResultConfirmContent(
     onUpdateItem: (String, (EditableFoodItem) -> EditableFoodItem) -> Unit,
     onRemoveItem: (String) -> Unit,
     onAddToLibrary: (EditableFoodItem) -> Unit,
+    onSetSolidWeightGrams: (Double) -> Unit,
     libraryStatus: Map<String, Boolean>,
     onRetake: () -> Unit,
     onSave: () -> Unit
@@ -412,7 +414,8 @@ private fun ResultConfirmContent(
             onCancel = onRetake,
             onSave = onSave,
             cancelLabel = "重拍",
-            libraryStatus = libraryStatus
+            libraryStatus = libraryStatus,
+            onSetSolidWeightGrams = onSetSolidWeightGrams
         )
     }
 }

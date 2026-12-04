@@ -63,7 +63,7 @@ class OpenAiCompatibleAdapter(
             systemPrompt = Prompts.FOOD_ANALYSIS_SYSTEM
         )) {
             is ShiJiResult.Success ->
-                ResponseParser.parseFoodAnalysis(res.data.text).fold(
+                ResponseParser.parseFoodImageAnalysis(res.data.text).fold(
                     onSuccess = { ShiJiResult.success(it) },
                     onFailure = { ShiJiResult.Error(AiException.ParseError(cause = it)) }
                 )

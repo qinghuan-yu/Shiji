@@ -11,6 +11,10 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -31,16 +35,32 @@ fun FoodConfirmContent(
     modifier: Modifier = Modifier,
     cancelLabel: String = "重录",
     header: (@Composable () -> Unit)? = null,
-    libraryStatus: Map<String, Boolean> = emptyMap()
+    libraryStatus: Map<String, Boolean> = emptyMap(),
+    onSetSolidWeightGrams: ((Double) -> Unit)? = null
 ) {
     val totalCalories = items.sumOf { it.caloriesValue() }
+    val adjustPortions = onSetSolidWeightGrams != null
+    val canSetSolidWeight = adjustPortions && items.solidWeightGrams() != null
+    val canSave = items.isNotEmpty() && (!adjustPortions || items.all { it.hasValidCameraInput() })
+    var showSolidWeightDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showSolidWeightDialog && canSetSolidWeight) {
+        SolidWeightDialog(
+            onDismiss = { showSolidWeightDialog = false },
+            onApply = {
+                onSetSolidWeightGrams(it)
+                showSolidWeightDialog = false
+            }
+        )
+    }
 
     Column(modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("确认食物信息", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text("AI 估算结果，可点击修改", style = MaterialTheme.typography.bodySmall,
+                Text(if (adjustPortions) "修改份量会重算热量和营养素" else "AI 估算结果，可点击修改",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer) {
@@ -57,13 +77,22 @@ fun FoodConfirmContent(
             modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (canSetSolidWeight) {
+                item(key = "solid-weight") {
+                    OutlinedButton(
+                        onClick = { showSolidWeightDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("调整整盘净重") }
+                }
+            }
             items(items, key = { it.id }) { item ->
                 EditableFoodCard(
                     item = item,
                     onChange = { onUpdateItem(item.id, it) },
                     onRemove = { onRemoveItem(item.id) },
                     onAddToLibrary = { onAddToLibrary(item) },
-                    libraryAdded = libraryStatus[item.id] == true
+                    libraryAdded = libraryStatus[item.id] == true,
+                    adjustPortion = adjustPortions
                 )
             }
 
@@ -85,11 +114,39 @@ fun FoodConfirmContent(
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).height(52.dp),
                 shape = RoundedCornerShape(26.dp)) { Text(cancelLabel) }
-            Button(onClick = onSave, enabled = items.isNotEmpty(),
+            Button(onClick = onSave, enabled = canSave,
                 modifier = Modifier.weight(1f).height(52.dp),
                 shape = RoundedCornerShape(26.dp)) { Text("保存 (${items.size}项)") }
         }
     }
+}
+
+@Composable
+private fun SolidWeightDialog(onDismiss: () -> Unit, onApply: (Double) -> Unit) {
+    var input by rememberSaveable { mutableStateOf("") }
+    val grams = input.positivePortionAmount()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("整盘食物净重") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("填写以克计量的食物总净重。App 会按当前比例分配给各项。")
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("净重（g）") },
+                    singleLine = true,
+                    isError = input.isNotBlank() && grams == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { grams?.let(onApply) }, enabled = grams != null) { Text("应用") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
 }
 
 @Composable
@@ -98,7 +155,8 @@ fun EditableFoodCard(
     onChange: ((EditableFoodItem) -> EditableFoodItem) -> Unit,
     onRemove: () -> Unit,
     onAddToLibrary: () -> Unit,
-    libraryAdded: Boolean = false
+    libraryAdded: Boolean = false,
+    adjustPortion: Boolean = false
 ) {
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
@@ -119,17 +177,24 @@ fun EditableFoodCard(
             // Portion / Unit / Calories
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(value = item.portion,
-                    onValueChange = { v -> onChange { it.copy(portion = v) } },
+                    onValueChange = { v ->
+                        onChange { if (adjustPortion) it.withAdjustedPortion(v) else it.copy(portion = v) }
+                    },
                     modifier = Modifier.weight(0.8f), label = { Text("份量") }, singleLine = true,
+                    isError = adjustPortion && item.portion.positivePortionAmount() == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(10.dp))
                 OutlinedTextField(value = item.portionUnit,
-                    onValueChange = { v -> onChange { it.copy(portionUnit = v) } },
+                    onValueChange = { v ->
+                        onChange { if (adjustPortion) it.withAdjustedPortionUnit(v) else it.copy(portionUnit = v) }
+                    },
                     modifier = Modifier.weight(0.7f), label = { Text("单位") }, singleLine = true,
+                    isError = adjustPortion && item.portionUnit.isBlank(),
                     shape = RoundedCornerShape(10.dp))
                 OutlinedTextField(value = item.calories,
                     onValueChange = { v -> onChange { it.copy(calories = v) } },
                     modifier = Modifier.weight(1f), label = { Text("kcal") }, singleLine = true,
+                    isError = adjustPortion && item.calories.nonNegativeAmount() == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(10.dp))
             }
@@ -140,24 +205,30 @@ fun EditableFoodCard(
                     value = if (item.proteinGrams % 1 == 0.0) item.proteinGrams.toInt().toString() else String.format("%.1f", item.proteinGrams),
                     onValueChange = { v -> onChange { it.copy(proteinGrams = v.toDoubleOrNull() ?: item.proteinGrams) } },
                     modifier = Modifier.weight(1f), label = { Text("蛋白质 g") }, singleLine = true,
+                    isError = adjustPortion && !item.proteinGrams.isValidNutrientAmount(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(10.dp))
                 OutlinedTextField(
                     value = if (item.carbsGrams % 1 == 0.0) item.carbsGrams.toInt().toString() else String.format("%.1f", item.carbsGrams),
                     onValueChange = { v -> onChange { it.copy(carbsGrams = v.toDoubleOrNull() ?: item.carbsGrams) } },
                     modifier = Modifier.weight(1f), label = { Text("碳水 g") }, singleLine = true,
+                    isError = adjustPortion && !item.carbsGrams.isValidNutrientAmount(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(10.dp))
                 OutlinedTextField(
                     value = if (item.fatGrams % 1 == 0.0) item.fatGrams.toInt().toString() else String.format("%.1f", item.fatGrams),
                     onValueChange = { v -> onChange { it.copy(fatGrams = v.toDoubleOrNull() ?: item.fatGrams) } },
                     modifier = Modifier.weight(1f), label = { Text("脂肪 g") }, singleLine = true,
+                    isError = adjustPortion && !item.fatGrams.isValidNutrientAmount(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(10.dp))
             }
             // Add to library
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onAddToLibrary, enabled = !libraryAdded) {
+                TextButton(
+                    onClick = onAddToLibrary,
+                    enabled = !libraryAdded && (!adjustPortion || item.hasValidCameraInput())
+                ) {
                     Icon(if (libraryAdded) Icons.Filled.Check else Icons.Filled.Add,
                         null, modifier = Modifier.size(16.dp),
                         tint = if (libraryAdded) BrandGreen else MaterialTheme.colorScheme.onSurfaceVariant)

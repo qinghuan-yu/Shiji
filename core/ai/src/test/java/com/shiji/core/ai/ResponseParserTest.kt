@@ -70,4 +70,67 @@ class ResponseParserTest {
         assertEquals(1.0, result.items[0].portion, 0.01)
         assertEquals("份", result.items[0].portionUnit)
     }
+
+    @Test
+    fun `photo nutrition is scaled to the visible portions and summed locally`() {
+        val raw = """
+        {
+          "items": [
+            {"name": "炒面", "portion": 250, "portionUnit": "g",
+             "nutritionPer100": {"calories": 200, "proteinGrams": 7, "carbsGrams": 23, "fatGrams": 9}},
+            {"name": "奶茶", "portion": "350", "portion_unit": "ml",
+             "nutrition_per_100": {"kcal": 60, "protein_grams": 1, "carbs_grams": 10, "fat_grams": 2}}
+          ],
+          "totalCalories": 260
+        }
+        """.trimIndent()
+        val result = ResponseParser.parseFoodImageAnalysis(raw).getOrThrow()
+
+        val noodles = result.items[0]
+        assertEquals(500.0, noodles.calories, 0.01)
+        assertEquals(17.5, noodles.proteinGrams, 0.01)
+        assertEquals(57.5, noodles.carbsGrams, 0.01)
+        assertEquals(22.5, noodles.fatGrams, 0.01)
+        assertEquals(210.0, result.items[1].calories, 0.01)
+        assertEquals(710.0, result.totalCalories, 0.01)
+    }
+
+    @Test
+    fun `legacy photo totals are not scaled twice`() {
+        val raw = """{"items": [{"name": "炒饭", "portion": 220, "portionUnit": "g", "calories": 430}]}"""
+        val result = ResponseParser.parseFoodImageAnalysis(raw).getOrThrow()
+        assertEquals(430.0, result.totalCalories, 0.01)
+    }
+
+    @Test
+    fun `missing photo calories are estimated from all three macros`() {
+        val raw = """
+        {"items": [{"name": "炒菜", "portion": 200, "portionUnit": "g",
+          "nutritionPer100": {"protein": 10, "carbs": 12, "fat": 8}}]}
+        """.trimIndent()
+        val result = ResponseParser.parseFoodImageAnalysis(raw).getOrThrow()
+        assertEquals(320.0, result.totalCalories, 0.01)
+    }
+
+    @Test
+    fun `photo nutrition density requires a measured portion`() {
+        val raw = """
+        {"items": [{"name": "米饭", "portion": 1, "portionUnit": "碗", "nutritionPer100": {"calories": 116}}]}
+        """.trimIndent()
+        assertTrue(ResponseParser.parseFoodImageAnalysis(raw).isFailure)
+    }
+
+    @Test
+    fun `missing photo nutrition fails instead of recording zero calories`() {
+        val raw = """{"items": [{"name": "苹果", "proteinGrams": 0.3}]}"""
+        assertTrue(ResponseParser.parseFoodImageAnalysis(raw).isFailure)
+    }
+
+    @Test
+    fun `explicit zero-calorie photo items are allowed`() {
+        val raw = """{"items": [{"name": "清水", "portion": 350, "portionUnit": "ml", "calories": 0}]}"""
+        val result = ResponseParser.parseFoodImageAnalysis(raw).getOrThrow()
+        assertEquals(0.0, result.totalCalories, 0.01)
+        assertEquals(1, result.items.size)
+    }
 }

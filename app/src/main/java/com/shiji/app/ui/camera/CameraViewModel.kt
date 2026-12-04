@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shiji.app.ui.foodconfirm.EditableFoodItem
 import com.shiji.app.ui.foodconfirm.guessMealType
+import com.shiji.app.ui.foodconfirm.withSolidWeightGrams
 import com.shiji.core.ai.api.AiException
 import com.shiji.core.ai.manager.AiServiceManager
 import com.shiji.core.ai.parser.ResponseParser
@@ -144,7 +145,7 @@ class CameraViewModel @Inject constructor(
     val libraryAdded: StateFlow<Map<String, Boolean>> = _libraryAdded.asStateFlow()
 
     fun addToLibrary(item: EditableFoodItem) {
-        if (_libraryAdded.value[item.id] == true) return
+        if (_libraryAdded.value[item.id] == true || !item.hasValidCameraInput()) return
         viewModelScope.launch {
             foodRepository.addToCache(CachedFoodItemEntity(
                 name = item.displayName(),
@@ -166,6 +167,10 @@ class CameraViewModel @Inject constructor(
         }
     }
 
+    fun setSolidWeightGrams(totalGrams: Double) {
+        _uiState.update { state -> state.copy(items = state.items.withSolidWeightGrams(totalGrams)) }
+    }
+
     fun removeItem(id: String) {
         _uiState.update { state -> state.copy(items = state.items.filterNot { it.id == id }) }
     }
@@ -174,7 +179,7 @@ class CameraViewModel @Inject constructor(
 
     fun save(context: Context) {
         val state = _uiState.value
-        if (state.items.isEmpty() || state.saved) return
+        if (state.items.isEmpty() || state.saved || state.items.any { !it.hasValidCameraInput() }) return
 
         viewModelScope.launch {
             val now = selectedDate.toString()
