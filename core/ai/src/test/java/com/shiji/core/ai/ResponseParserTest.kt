@@ -133,4 +133,55 @@ class ResponseParserTest {
         assertEquals(0.0, result.totalCalories, 0.01)
         assertEquals(1, result.items.size)
     }
+
+    @Test
+    fun `photo converts metric units before applying per hundred nutrition`() {
+        val raw = """
+        {"items": [
+          {"name": "米饭", "portion": 0.25, "portionUnit": "kg", "nutritionPer100": {"calories": 116}},
+          {"name": "牛奶", "amount": 0.3, "unit": "升", "nutritionPer100": {"calories": 60}},
+          {"name": "鸡蛋", "portion": 100, "portionUnit": "grams", "nutritionPer100": {"calories": 140}}
+        ]}
+        """.trimIndent()
+        val result = ResponseParser.parseFoodImageAnalysis(raw).getOrThrow()
+        assertEquals(listOf("g", "ml", "g"), result.items.map { it.portionUnit })
+        assertEquals(listOf(250.0, 300.0, 100.0), result.items.map { it.portion })
+        assertEquals(610.0, result.totalCalories, 0.001)
+    }
+
+    @Test
+    fun `legacy whole portion calories stay unchanged after unit conversion`() {
+        val raw = """{"items": [{"name": "炒饭", "portion": 0.22, "unit": "公斤", "calories": 430}]}"""
+        val result = ResponseParser.parseFoodImageAnalysis(raw).getOrThrow()
+        assertEquals("g", result.items.single().portionUnit)
+        assertEquals(220.0, result.items.single().portion, 0.001)
+        assertEquals(430.0, result.totalCalories, 0.001)
+    }
+
+    @Test
+    fun `missing or invalid photo measurements are never guessed as one gram`() {
+        val invalid = listOf("", ""","portion":0""", ""","portion":-1""", ""","portion":"NaN"""", ""","portion":"未知"""")
+        for (quantity in invalid) {
+            val raw = """{"items":[{"name":"炒饭","portionUnit":"g","calories":430$quantity}]}"""
+            assertTrue(raw, ResponseParser.parseFoodImageAnalysis(raw).isFailure)
+        }
+    }
+
+    @Test
+    fun `incomplete photo responses do not silently drop foods or masquerade as no food`() {
+        assertTrue(ResponseParser.parseFoodImageAnalysis("""{"confidence":0}""").isFailure)
+        val mixed = """{"items":[{"name":"米饭","calories":230},{"name":" ","calories":300}]}"""
+        assertTrue(ResponseParser.parseFoodImageAnalysis(mixed).isFailure)
+        val noFood = ResponseParser.parseFoodImageAnalysis("""{"items":[],"confidence":0}""").getOrThrow()
+        assertTrue(ResponseParser.hasNoFood(noFood))
+    }
+
+    @Test
+    fun `low confidence photo estimates remain reviewable and are flagged per item`() {
+        val raw = """{"items":[{"name":"炒菜","calories":230,"confidence":0.9}],"confidence":0.05}"""
+        val result = ResponseParser.parseFoodImageAnalysis(raw).getOrThrow()
+        assertTrue(!ResponseParser.hasNoFood(result))
+        assertEquals(0.05f, result.items.single().confidence, 0.001f)
+        assertEquals(230.0, result.totalCalories, 0.001)
+    }
 }

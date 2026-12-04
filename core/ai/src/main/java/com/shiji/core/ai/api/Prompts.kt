@@ -15,7 +15,7 @@ object Prompts {
 1. 识别照片中所有可见的食物和饮品。
 2. 根据餐具、参照物、食物的堆叠厚度和容器深度，估算照片中实际可食用的熟食重量或饮品体积。排除骨头、果皮、包装和冰块。
 3. 按烹调后的成品估算每 100 g 或每 100 ml 的热量和宏量营养素。炒、煎、炸和拌制食物要估入实际会吃进去的油、裹粉、酱汁和糖，包括外观看不出的用油。
-4. 如果无法确定具体食物，给出最合理的推测并标注较低 confidence。
+4. 看得见食物但没有可靠参照物、看不清配方或拿不准菜名时，仍返回合理估计并降低 confidence。不要把不确定当成没有食物。
 5. 如果照片中没有食物，返回空 items 列表，confidence 为 0。
 6. 混合菜按成品估算。盖饭、套餐中的主食和菜如果能分辨，可以分别列出，每部分只计一次。饮品应计入糖、奶和配料。
 """.trimIndent()
@@ -31,10 +31,10 @@ object Prompts {
       "portion": 照片中这项食物的可食用重量或体积,
       "portionUnit": "g 或 ml",
       "nutritionPer100": {
-        "calories": 每100单位的热量(kcal),
-        "proteinGrams": 每100单位的蛋白质(g),
-        "carbsGrams": 每100单位的碳水(g),
-        "fatGrams": 每100单位的脂肪(g)
+        "calories": 每100 g 或 100 ml 的热量(kcal),
+        "proteinGrams": 每100 g 或 100 ml 的蛋白质(g),
+        "carbsGrams": 每100 g 或 100 ml 的碳水(g),
+        "fatGrams": 每100 g 或 100 ml 的脂肪(g)
       },
       "confidence": 0.0-1.0 置信度
     }
@@ -43,7 +43,7 @@ object Prompts {
 }
 
 规则：
-1. 固体用 g，饮品用 ml。portion 填照片中整项的实际估计份量，nutritionPer100 填每 100 g 或每 100 ml 的数值，单位与 portionUnit 一致。
+1. 固体用 g，饮品用 ml。portion 填照片中整项的实际估计份量，nutritionPer100 填每 100 g 或每 100 ml 的数值，单位与 portionUnit 一致。不要省略份量，也不要用每份营养冒充每 100 g 或每 100 ml。
 2. 无法判断配方、用油或份量时，按这种做法和容器的常见情况给出最佳估算，并调低 confidence。
 3. 如果图片中没有食物，items 为空数组，confidence 为 0
 """.trimIndent()

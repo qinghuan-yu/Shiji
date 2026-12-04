@@ -20,38 +20,76 @@ object ResponseParser {
         val cleaned = extractJson(rawJson)
         val json = Json.parseToJsonElement(cleaned).jsonObject
 
-        val items = json["items"]?.jsonArray?.mapNotNull { element ->
+        val suppliedConfidence = json.num("confidence", "general_confidence", "overall_confidence")
+        val photoConfidence = suppliedConfidence?.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0)?.toFloat()
+        val sourceItems = json["items"]?.jsonArray
+        require(!fromPhoto || sourceItems != null) { "Missing items in food image response" }
+        val items = sourceItems?.mapNotNull { element ->
             val obj = element.jsonObject
-            val name = obj.str("name", "food_name", "foodName") ?: return@mapNotNull null
-            val portion = obj.num("portion", "amount", "quantity")
-            val unit = obj.str("portionUnit", "portion_unit", "unit") ?: "份"
-            val nutrition = if (fromPhoto) obj.photoNutrition(portion, unit) else obj.nutrition()
+            val name = obj.str("name", "food_name", "foodName")
+            if (name == null) {
+                require(!fromPhoto) { "Missing food name in food image response" }
+                return@mapNotNull null
+            }
+            val rawPortion = obj.num("portion", "amount", "quantity")
+            val rawUnit = obj.str("portionUnit", "portion_unit", "unit") ?: "份"
+            val photoUnit = if (fromPhoto) PhotoUnit.from(rawUnit) else null
+            val portion = if (fromPhoto) obj.photoPortion(rawPortion, photoUnit) else rawPortion ?: 1.0
+            val nutrition = if (fromPhoto) obj.photoNutrition(portion, photoUnit != null) else obj.nutrition()
+            val itemConfidence = obj.num("confidence", "score")?.toFloat() ?: 0.5f
             FoodAnalysisResult.FoodItem(
                 name = name,
-                portion = portion ?: 1.0,
-                portionUnit = unit,
+                portion = portion,
+                portionUnit = photoUnit?.canonical ?: rawUnit,
                 calories = nutrition.calories ?: 0.0,
                 proteinGrams = nutrition.protein ?: 0.0,
                 carbsGrams = nutrition.carbs ?: 0.0,
                 fatGrams = nutrition.fat ?: 0.0,
-                confidence = obj.num("confidence", "score")?.toFloat() ?: 0.5f
+                confidence = if (fromPhoto) {
+                    minOf(itemConfidence.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f, photoConfidence ?: 1f)
+                } else {
+                    itemConfidence
+                }
             )
         } ?: emptyList()
 
         val totalCalories = if (fromPhoto) null else json.num("totalCalories", "total_calories", "total_kcal")
+        val total = totalCalories ?: items.sumOf { it.calories }
+        require(!fromPhoto || total.isFinite()) { "Food image calorie total is out of range" }
         FoodAnalysisResult(
             items = items,
-            totalCalories = totalCalories ?: items.sumOf { it.calories },
-            confidence = (json.num("confidence", "general_confidence", "overall_confidence")
-                ?: 0.5).toFloat().coerceIn(0f, 1f),
+            totalCalories = total,
+            confidence = if (fromPhoto) photoConfidence ?: 0.5f else (suppliedConfidence ?: 0.5).toFloat().coerceIn(0f, 1f),
             rawResponse = rawJson
         )
     }
 
-    private fun JsonObject.photoNutrition(portion: Double?, unit: String): Nutrition {
+    private data class PhotoUnit(val canonical: String, val multiplier: Double = 1.0) {
+        companion object {
+            fun from(unit: String): PhotoUnit? = when (unit.trim().lowercase()) {
+                "g", "克", "gram", "grams" -> PhotoUnit("g")
+                "kg", "千克", "公斤", "kilogram", "kilograms" -> PhotoUnit("g", 1000.0)
+                "ml", "毫升", "milliliter", "milliliters", "millilitre", "millilitres" -> PhotoUnit("ml")
+                "l", "升", "liter", "liters", "litre", "litres" -> PhotoUnit("ml", 1000.0)
+                else -> null
+            }
+        }
+    }
+
+    private fun JsonObject.photoPortion(rawPortion: Double?, unit: PhotoUnit?): Double {
+        // Legacy per-serving output may omit its count, but a measured quantity must never default to 1 g/ml.
+        val hasQuantityField = listOf("portion", "amount", "quantity").any { containsKey(it) }
+        val portion = if (!hasQuantityField && unit == null) 1.0 else rawPortion
+        val normalized = portion?.times(unit?.multiplier ?: 1.0)
+        require(normalized != null && normalized.isFinite() && normalized > 0.0) {
+            "Missing or invalid portion for food image item"
+        }
+        return normalized
+    }
+
+    private fun JsonObject.photoNutrition(portion: Double, hasMeasuredUnit: Boolean): Nutrition {
         val per100 = this["nutritionPer100"] as? JsonObject ?: this["nutrition_per_100"] as? JsonObject
-        val measuredUnit = unit.trim().lowercase() in setOf("g", "ml", "克", "毫升")
-        if (per100 != null && measuredUnit && portion != null && portion.isFinite() && portion > 0.0) {
+        if (per100 != null && hasMeasuredUnit) {
             per100.nutrition().forPhoto(portion / 100.0)?.let { return it }
         }
         // 兼容旧版模型返回的整份营养值，不重复乘以份量。
@@ -76,7 +114,9 @@ object ResponseParser {
                 return null
             }
             val portionCalories = (kcal * scale).nonNegativeFinite() ?: return null
-            return Nutrition(portionCalories, validProtein?.times(scale), validCarbs?.times(scale), validFat?.times(scale))
+            val scaled = listOf(validProtein, validCarbs, validFat).map { it?.times(scale) }
+            if (scaled.any { it != null && !it.isFinite() }) return null
+            return Nutrition(portionCalories, scaled[0], scaled[1], scaled[2])
         }
 
         private fun Double?.nonNegativeFinite(): Double? = this?.takeIf { it.isFinite() && it >= 0.0 }
@@ -94,9 +134,8 @@ object ResponseParser {
         return if (start >= 0 && end > start) text.substring(start, end + 1) else text
     }
 
-    /** Quick check if AI thinks there's no food in the image. */
-    fun hasNoFood(result: FoodAnalysisResult): Boolean =
-        result.items.isEmpty() || result.confidence < 0.1f
+    /** Low confidence is uncertainty, not evidence that the plate is empty. */
+    fun hasNoFood(result: FoodAnalysisResult): Boolean = result.items.isEmpty()
 
     // ---- tolerant field readers ----
 
